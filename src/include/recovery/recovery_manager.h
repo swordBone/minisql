@@ -25,17 +25,61 @@ public:
     /**
     * TODO: Student Implement
     */
-    void Init(CheckPoint &last_checkpoint) {}
+    void Init(CheckPoint &last_checkpoint) {
+        persist_lsn_ = last_checkpoint.checkpoint_lsn_;
+        active_txns_ = last_checkpoint.active_txns_;
+        data_ = last_checkpoint.persist_data_;
+    }
 
     /**
     * TODO: Student Implement
     */
-    void RedoPhase() {}
+    void RedoPhase() {
+        for (auto &entry : log_recs_) {
+            auto log = entry.second;
+            switch (log->type_) {
+                case LogRecType::kBegin:
+                    active_txns_[log->txn_id_] = log->lsn_;
+                    break;
+                case LogRecType::kInsert:
+                    data_[log->new_key_] = log->new_val_;
+                    active_txns_[log->txn_id_] = log->lsn_;
+                    break;
+                case LogRecType::kDelete:
+                    data_.erase(log->old_key_);
+                    active_txns_[log->txn_id_] = log->lsn_;
+                    break;
+                case LogRecType::kUpdate:
+                    data_.erase(log->old_key_);
+                    data_[log->new_key_] = log->new_val_;
+                    active_txns_[log->txn_id_] = log->lsn_;
+                    break;
+                case LogRecType::kCommit:
+                    active_txns_.erase(log->txn_id_);
+                    break;
+                case LogRecType::kAbort:
+                    UndoTxn(log->txn_id_);
+                    active_txns_.erase(log->txn_id_);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
 
     /**
     * TODO: Student Implement
     */
-    void UndoPhase() {}
+    void UndoPhase() {
+        std::vector<txn_id_t> losers;
+        for (auto &entry : active_txns_) {
+            losers.push_back(entry.first);
+        }
+        for (auto txn_id : losers) {
+            UndoTxn(txn_id);
+            active_txns_.erase(txn_id);
+        }
+    }
 
     // used for test only
     void AppendLogRec(LogRecPtr log_rec) { log_recs_.emplace(log_rec->lsn_, log_rec); }
@@ -44,6 +88,27 @@ public:
     inline KvDatabase &GetDatabase() { return data_; }
 
 private:
+    void UndoTxn(txn_id_t txn_id) {
+        for (auto it = log_recs_.rbegin(); it != log_recs_.rend(); ++it) {
+            auto log = it->second;
+            if (log->txn_id_ != txn_id) continue;
+            switch (log->type_) {
+                case LogRecType::kInsert:
+                    data_.erase(log->new_key_);
+                    break;
+                case LogRecType::kDelete:
+                    data_[log->old_key_] = log->old_val_;
+                    break;
+                case LogRecType::kUpdate:
+                    data_.erase(log->new_key_);
+                    data_[log->old_key_] = log->old_val_;
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
     std::map<lsn_t, LogRecPtr> log_recs_{};
     lsn_t persist_lsn_{INVALID_LSN};
     ATT active_txns_{};

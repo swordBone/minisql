@@ -51,29 +51,84 @@ void DiskManager::WritePage(page_id_t logical_page_id, const char *page_data) {
  * TODO: Student Implement
  */
 page_id_t DiskManager::AllocatePage() {
-  ASSERT(false, "Not implemented yet.");
-  return INVALID_PAGE_ID;
+  std::scoped_lock<std::recursive_mutex> lock(db_io_latch_);
+  auto meta_page = reinterpret_cast<DiskFileMetaPage *>(meta_data_);
+  char bitmap_data[PAGE_SIZE];
+  for (uint32_t extent_id = 0; extent_id < meta_page->num_extents_; extent_id++) {
+    if (meta_page->extent_used_page_[extent_id] >= BITMAP_SIZE) {
+      continue;
+    }
+    ReadPhysicalPage(1 + extent_id * (BITMAP_SIZE + 1), bitmap_data);
+    auto bitmap_page = reinterpret_cast<BitmapPage<PAGE_SIZE> *>(bitmap_data);
+    uint32_t page_offset;
+    if (bitmap_page->AllocatePage(page_offset)) {
+      meta_page->num_allocated_pages_++;
+      meta_page->extent_used_page_[extent_id]++;
+      WritePhysicalPage(1 + extent_id * (BITMAP_SIZE + 1), bitmap_data);
+      WritePhysicalPage(META_PAGE_ID, meta_data_);
+      return static_cast<page_id_t>(extent_id * BITMAP_SIZE + page_offset);
+    }
+  }
+
+  uint32_t extent_id = meta_page->num_extents_++;
+  memset(bitmap_data, 0, PAGE_SIZE);
+  auto bitmap_page = reinterpret_cast<BitmapPage<PAGE_SIZE> *>(bitmap_data);
+  uint32_t page_offset;
+  bool allocated = bitmap_page->AllocatePage(page_offset);
+  ASSERT(allocated, "New bitmap extent should have free pages.");
+  meta_page->num_allocated_pages_++;
+  meta_page->extent_used_page_[extent_id] = 1;
+  WritePhysicalPage(1 + extent_id * (BITMAP_SIZE + 1), bitmap_data);
+  WritePhysicalPage(META_PAGE_ID, meta_data_);
+  return static_cast<page_id_t>(extent_id * BITMAP_SIZE + page_offset);
 }
 
 /**
  * TODO: Student Implement
  */
 void DiskManager::DeAllocatePage(page_id_t logical_page_id) {
-  ASSERT(false, "Not implemented yet.");
+  ASSERT(logical_page_id >= 0, "Invalid page id.");
+  std::scoped_lock<std::recursive_mutex> lock(db_io_latch_);
+  auto meta_page = reinterpret_cast<DiskFileMetaPage *>(meta_data_);
+  uint32_t extent_id = logical_page_id / BITMAP_SIZE;
+  uint32_t page_offset = logical_page_id % BITMAP_SIZE;
+  if (extent_id >= meta_page->num_extents_) {
+    return;
+  }
+  char bitmap_data[PAGE_SIZE];
+  ReadPhysicalPage(1 + extent_id * (BITMAP_SIZE + 1), bitmap_data);
+  auto bitmap_page = reinterpret_cast<BitmapPage<PAGE_SIZE> *>(bitmap_data);
+  if (bitmap_page->DeAllocatePage(page_offset)) {
+    meta_page->num_allocated_pages_--;
+    meta_page->extent_used_page_[extent_id]--;
+    WritePhysicalPage(1 + extent_id * (BITMAP_SIZE + 1), bitmap_data);
+    WritePhysicalPage(META_PAGE_ID, meta_data_);
+  }
 }
 
 /**
  * TODO: Student Implement
  */
 bool DiskManager::IsPageFree(page_id_t logical_page_id) {
-  return false;
+  ASSERT(logical_page_id >= 0, "Invalid page id.");
+  std::scoped_lock<std::recursive_mutex> lock(db_io_latch_);
+  auto meta_page = reinterpret_cast<DiskFileMetaPage *>(meta_data_);
+  uint32_t extent_id = logical_page_id / BITMAP_SIZE;
+  uint32_t page_offset = logical_page_id % BITMAP_SIZE;
+  if (extent_id >= meta_page->num_extents_) {
+    return true;
+  }
+  char bitmap_data[PAGE_SIZE];
+  ReadPhysicalPage(1 + extent_id * (BITMAP_SIZE + 1), bitmap_data);
+  auto bitmap_page = reinterpret_cast<BitmapPage<PAGE_SIZE> *>(bitmap_data);
+  return bitmap_page->IsPageFree(page_offset);
 }
 
 /**
  * TODO: Student Implement
  */
 page_id_t DiskManager::MapPageId(page_id_t logical_page_id) {
-  return 0;
+  return logical_page_id + 2 + logical_page_id / BITMAP_SIZE;
 }
 
 int DiskManager::GetFileSize(const std::string &file_name) {

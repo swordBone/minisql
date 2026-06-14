@@ -1,6 +1,9 @@
 #ifndef MINISQL_INDEX_ITERATOR_H
 #define MINISQL_INDEX_ITERATOR_H
 
+#include <memory>
+#include <vector>
+
 #include "page/b_plus_tree_leaf_page.h"
 
 class IndexIterator {
@@ -11,6 +14,8 @@ class IndexIterator {
   explicit IndexIterator();
 
   explicit IndexIterator(page_id_t page_id, BufferPoolManager *bpm, int index = 0);
+
+  explicit IndexIterator(std::shared_ptr<std::vector<std::pair<std::vector<char>, RowId>>> items, int index = 0);
 
   ~IndexIterator();
 
@@ -31,7 +36,7 @@ class IndexIterator {
   LeafPage *page{nullptr};
   int item_index{0};
   BufferPoolManager *buffer_pool_manager{nullptr};
-  // add your own private member variables here
+  std::shared_ptr<std::vector<std::pair<std::vector<char>, RowId>>> items_{nullptr};
 };
 
 #endif  // MINISQL_INDEX_ITERATOR_H

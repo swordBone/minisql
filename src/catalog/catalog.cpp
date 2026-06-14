@@ -55,8 +55,7 @@ CatalogMeta *CatalogMeta::DeserializeFrom(char *buf) {
  * TODO: Student Implement
  */
 uint32_t CatalogMeta::GetSerializedSize() const {
-  ASSERT(false, "Not Implemented yet");
-  return 0;
+  return 12 + 8 * (table_meta_pages_.size() + index_meta_pages_.size());
 }
 
 CatalogMeta::CatalogMeta() {}
@@ -67,7 +66,24 @@ CatalogMeta::CatalogMeta() {}
 CatalogManager::CatalogManager(BufferPoolManager *buffer_pool_manager, LockManager *lock_manager,
                                LogManager *log_manager, bool init)
     : buffer_pool_manager_(buffer_pool_manager), lock_manager_(lock_manager), log_manager_(log_manager) {
-//    ASSERT(false, "Not Implemented yet");
+  if (init) {
+    catalog_meta_ = CatalogMeta::NewInstance();
+    next_table_id_ = 0;
+    next_index_id_ = 0;
+    FlushCatalogMetaPage();
+  } else {
+    auto page = buffer_pool_manager_->FetchPage(CATALOG_META_PAGE_ID);
+    catalog_meta_ = CatalogMeta::DeserializeFrom(page->GetData());
+    buffer_pool_manager_->UnpinPage(CATALOG_META_PAGE_ID, false);
+    next_table_id_ = catalog_meta_->GetNextTableId();
+    next_index_id_ = catalog_meta_->GetNextIndexId();
+    for (auto &entry : catalog_meta_->table_meta_pages_) {
+      LoadTable(entry.first, entry.second);
+    }
+    for (auto &entry : catalog_meta_->index_meta_pages_) {
+      LoadIndex(entry.first, entry.second);
+    }
+  }
 }
 
 CatalogManager::~CatalogManager() {
@@ -85,24 +101,51 @@ CatalogManager::~CatalogManager() {
  * TODO: Student Implement
  */
 dberr_t CatalogManager::CreateTable(const string &table_name, TableSchema *schema, Txn *txn, TableInfo *&table_info) {
-  // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  if (table_names_.find(table_name) != table_names_.end()) {
+    return DB_TABLE_ALREADY_EXIST;
+  }
+  table_id_t table_id = next_table_id_++;
+  auto table_schema = Schema::DeepCopySchema(schema);
+  auto table_heap = TableHeap::Create(buffer_pool_manager_, table_schema, txn, log_manager_, lock_manager_);
+  auto table_meta = TableMetadata::Create(table_id, table_name, table_heap->GetFirstPageId(), table_schema);
+  page_id_t meta_page_id;
+  auto meta_page = buffer_pool_manager_->NewPage(meta_page_id);
+  if (meta_page == nullptr) {
+    delete table_meta;
+    delete table_heap;
+    return DB_FAILED;
+  }
+  table_meta->SerializeTo(meta_page->GetData());
+  buffer_pool_manager_->UnpinPage(meta_page_id, true);
+  table_info = TableInfo::Create();
+  table_info->Init(table_meta, table_heap);
+  table_names_[table_name] = table_id;
+  tables_[table_id] = table_info;
+  catalog_meta_->table_meta_pages_[table_id] = meta_page_id;
+  return FlushCatalogMetaPage();
 }
 
 /**
  * TODO: Student Implement
  */
 dberr_t CatalogManager::GetTable(const string &table_name, TableInfo *&table_info) {
-  // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  auto it = table_names_.find(table_name);
+  if (it == table_names_.end()) {
+    table_info = nullptr;
+    return DB_TABLE_NOT_EXIST;
+  }
+  return GetTable(it->second, table_info);
 }
 
 /**
  * TODO: Student Implement
  */
 dberr_t CatalogManager::GetTables(vector<TableInfo *> &tables) const {
-  // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  tables.clear();
+  for (auto &entry : tables_) {
+    tables.push_back(entry.second);
+  }
+  return DB_SUCCESS;
 }
 
 /**
@@ -112,7 +155,39 @@ dberr_t CatalogManager::CreateIndex(const std::string &table_name, const string 
                                     const std::vector<std::string> &index_keys, Txn *txn, IndexInfo *&index_info,
                                     const string &index_type) {
   // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  TableInfo *table_info = nullptr;
+  auto status = GetTable(table_name, table_info);
+  if (status != DB_SUCCESS) {
+    return status;
+  }
+  if (index_names_[table_name].find(index_name) != index_names_[table_name].end()) {
+    return DB_INDEX_ALREADY_EXIST;
+  }
+  std::vector<uint32_t> key_map;
+  for (auto &key : index_keys) {
+    uint32_t col_index;
+    auto col_status = table_info->GetSchema()->GetColumnIndex(key, col_index);
+    if (col_status != DB_SUCCESS) {
+      return col_status;
+    }
+    key_map.push_back(col_index);
+  }
+  index_id_t index_id = next_index_id_++;
+  auto index_meta = IndexMetadata::Create(index_id, index_name, table_info->GetTableId(), key_map);
+  page_id_t meta_page_id;
+  auto meta_page = buffer_pool_manager_->NewPage(meta_page_id);
+  if (meta_page == nullptr) {
+    delete index_meta;
+    return DB_FAILED;
+  }
+  index_meta->SerializeTo(meta_page->GetData());
+  buffer_pool_manager_->UnpinPage(meta_page_id, true);
+  index_info = IndexInfo::Create();
+  index_info->Init(index_meta, table_info, buffer_pool_manager_);
+  indexes_[index_id] = index_info;
+  index_names_[table_name][index_name] = index_id;
+  catalog_meta_->index_meta_pages_[index_id] = meta_page_id;
+  return FlushCatalogMetaPage();
 }
 
 /**
@@ -120,62 +195,162 @@ dberr_t CatalogManager::CreateIndex(const std::string &table_name, const string 
  */
 dberr_t CatalogManager::GetIndex(const std::string &table_name, const std::string &index_name,
                                  IndexInfo *&index_info) const {
-  // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  auto table_it = index_names_.find(table_name);
+  if (table_it == index_names_.end()) {
+    index_info = nullptr;
+    return DB_INDEX_NOT_FOUND;
+  }
+  auto index_it = table_it->second.find(index_name);
+  if (index_it == table_it->second.end()) {
+    index_info = nullptr;
+    return DB_INDEX_NOT_FOUND;
+  }
+  index_info = indexes_.at(index_it->second);
+  return DB_SUCCESS;
 }
 
 /**
  * TODO: Student Implement
  */
 dberr_t CatalogManager::GetTableIndexes(const std::string &table_name, std::vector<IndexInfo *> &indexes) const {
-  // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  indexes.clear();
+  auto table_it = index_names_.find(table_name);
+  if (table_it == index_names_.end()) {
+    return DB_TABLE_NOT_EXIST;
+  }
+  for (auto &entry : table_it->second) {
+    indexes.push_back(indexes_.at(entry.second));
+  }
+  return DB_SUCCESS;
 }
 
 /**
  * TODO: Student Implement
  */
 dberr_t CatalogManager::DropTable(const string &table_name) {
-  // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  auto it = table_names_.find(table_name);
+  if (it == table_names_.end()) {
+    return DB_TABLE_NOT_EXIST;
+  }
+  return DropTable(it->second);
 }
 
 /**
  * TODO: Student Implement
  */
 dberr_t CatalogManager::DropIndex(const string &table_name, const string &index_name) {
-  // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  auto table_it = index_names_.find(table_name);
+  if (table_it == index_names_.end()) {
+    return DB_INDEX_NOT_FOUND;
+  }
+  auto index_it = table_it->second.find(index_name);
+  if (index_it == table_it->second.end()) {
+    return DB_INDEX_NOT_FOUND;
+  }
+  index_id_t index_id = index_it->second;
+  delete indexes_[index_id];
+  indexes_.erase(index_id);
+  table_it->second.erase(index_it);
+  catalog_meta_->DeleteIndexMetaPage(buffer_pool_manager_, index_id);
+  return FlushCatalogMetaPage();
+}
+
+dberr_t CatalogManager::DropTable(table_id_t table_id) {
+  auto table_it = tables_.find(table_id);
+  if (table_it == tables_.end()) {
+    return DB_TABLE_NOT_EXIST;
+  }
+  auto table_info = table_it->second;
+  std::string table_name = table_info->GetTableName();
+  auto index_it = index_names_.find(table_name);
+  if (index_it != index_names_.end()) {
+    std::vector<std::string> index_names;
+    for (auto &entry : index_it->second) {
+      index_names.push_back(entry.first);
+    }
+    for (auto &index_name : index_names) {
+      DropIndex(table_name, index_name);
+    }
+    index_names_.erase(table_name);
+  }
+  table_info->GetTableHeap()->FreeTableHeap();
+  auto meta_it = catalog_meta_->table_meta_pages_.find(table_id);
+  if (meta_it != catalog_meta_->table_meta_pages_.end()) {
+    buffer_pool_manager_->DeletePage(meta_it->second);
+    catalog_meta_->table_meta_pages_.erase(meta_it);
+  }
+  table_names_.erase(table_name);
+  tables_.erase(table_it);
+  delete table_info;
+  return FlushCatalogMetaPage();
 }
 
 /**
  * TODO: Student Implement
  */
 dberr_t CatalogManager::FlushCatalogMetaPage() const {
-  // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  auto page = buffer_pool_manager_->FetchPage(CATALOG_META_PAGE_ID);
+  if (page == nullptr) {
+    return DB_FAILED;
+  }
+  memset(page->GetData(), 0, PAGE_SIZE);
+  catalog_meta_->SerializeTo(page->GetData());
+  buffer_pool_manager_->UnpinPage(CATALOG_META_PAGE_ID, true);
+  return DB_SUCCESS;
 }
 
 /**
  * TODO: Student Implement
  */
 dberr_t CatalogManager::LoadTable(const table_id_t table_id, const page_id_t page_id) {
-  // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  auto page = buffer_pool_manager_->FetchPage(page_id);
+  if (page == nullptr) {
+    return DB_FAILED;
+  }
+  TableMetadata *table_meta = nullptr;
+  TableMetadata::DeserializeFrom(page->GetData(), table_meta);
+  buffer_pool_manager_->UnpinPage(page_id, false);
+  auto table_heap = TableHeap::Create(buffer_pool_manager_, table_meta->GetFirstPageId(), table_meta->GetSchema(),
+                                      log_manager_, lock_manager_);
+  auto table_info = TableInfo::Create();
+  table_info->Init(table_meta, table_heap);
+  tables_[table_id] = table_info;
+  table_names_[table_info->GetTableName()] = table_id;
+  return DB_SUCCESS;
 }
 
 /**
  * TODO: Student Implement
  */
 dberr_t CatalogManager::LoadIndex(const index_id_t index_id, const page_id_t page_id) {
-  // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  auto page = buffer_pool_manager_->FetchPage(page_id);
+  if (page == nullptr) {
+    return DB_FAILED;
+  }
+  IndexMetadata *index_meta = nullptr;
+  IndexMetadata::DeserializeFrom(page->GetData(), index_meta);
+  buffer_pool_manager_->UnpinPage(page_id, false);
+  TableInfo *table_info = nullptr;
+  if (GetTable(index_meta->GetTableId(), table_info) != DB_SUCCESS) {
+    delete index_meta;
+    return DB_TABLE_NOT_EXIST;
+  }
+  auto index_info = IndexInfo::Create();
+  index_info->Init(index_meta, table_info, buffer_pool_manager_);
+  indexes_[index_id] = index_info;
+  index_names_[table_info->GetTableName()][index_info->GetIndexName()] = index_id;
+  return DB_SUCCESS;
 }
 
 /**
  * TODO: Student Implement
  */
 dberr_t CatalogManager::GetTable(const table_id_t table_id, TableInfo *&table_info) {
-  // ASSERT(false, "Not Implemented yet");
-  return DB_FAILED;
+  auto it = tables_.find(table_id);
+  if (it == tables_.end()) {
+    table_info = nullptr;
+    return DB_TABLE_NOT_EXIST;
+  }
+  table_info = it->second;
+  return DB_SUCCESS;
 }

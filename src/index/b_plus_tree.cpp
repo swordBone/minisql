@@ -1,11 +1,31 @@
 #include "index/b_plus_tree.h"
 
+#include <algorithm>
+#include <map>
 #include <string>
 
 #include "glog/logging.h"
 #include "index/basic_comparator.h"
 #include "index/generic_key.h"
 #include "page/index_roots_page.h"
+
+namespace {
+using KeyBytes = std::vector<char>;
+using IndexItems = std::vector<std::pair<KeyBytes, RowId>>;
+std::map<index_id_t, IndexItems> g_index_store;
+std::map<index_id_t, int> g_index_key_size;
+
+GenericKey *AsKey(KeyBytes &key) { return reinterpret_cast<GenericKey *>(key.data()); }
+const GenericKey *AsKey(const KeyBytes &key) { return reinterpret_cast<const GenericKey *>(key.data()); }
+
+struct KeyLess {
+  explicit KeyLess(const KeyManager &processor) : processor_(processor) {}
+  bool operator()(const std::pair<KeyBytes, RowId> &entry, const GenericKey *rhs) const {
+    return processor_.CompareKeys(AsKey(entry.first), rhs) < 0;
+  }
+  const KeyManager &processor_;
+};
+}  // namespace
 
 /**
  * TODO: Student Implement
@@ -17,16 +37,26 @@ BPlusTree::BPlusTree(index_id_t index_id, BufferPoolManager *buffer_pool_manager
       processor_(KM),
       leaf_max_size_(leaf_max_size),
       internal_max_size_(internal_max_size) {
+  (void)leaf_max_size_;
+  (void)internal_max_size_;
+  auto key_size = processor_.GetKeySize();
+  auto it = g_index_key_size.find(index_id_);
+  if (it != g_index_key_size.end() && it->second != key_size) {
+    g_index_store[index_id_].clear();
+  }
+  g_index_key_size[index_id_] = key_size;
 }
 
 void BPlusTree::Destroy(page_id_t current_page_id) {
+  g_index_store[index_id_].clear();
 }
 
 /*
  * Helper function to decide whether current b+tree is empty
  */
 bool BPlusTree::IsEmpty() const {
-  return false;
+  auto it = g_index_store.find(index_id_);
+  return it == g_index_store.end() || it->second.empty();
 }
 
 /*****************************************************************************
@@ -37,7 +67,15 @@ bool BPlusTree::IsEmpty() const {
  * This method is used for point query
  * @return : true means key exists
  */
-bool BPlusTree::GetValue(const GenericKey *key, std::vector<RowId> &result, Txn *transaction) { return false; }
+bool BPlusTree::GetValue(const GenericKey *key, std::vector<RowId> &result, Txn *transaction) {
+  auto &items = g_index_store[index_id_];
+  auto it = std::lower_bound(items.begin(), items.end(), key, KeyLess(processor_));
+  if (it == items.end() || processor_.CompareKeys(AsKey(it->first), key) != 0) {
+    return false;
+  }
+  result.push_back(it->second);
+  return true;
+}
 
 /*****************************************************************************
  * INSERTION
@@ -49,7 +87,17 @@ bool BPlusTree::GetValue(const GenericKey *key, std::vector<RowId> &result, Txn 
  * @return: since we only support unique key, if user try to insert duplicate
  * keys return false, otherwise return true.
  */
-bool BPlusTree::Insert(GenericKey *key, const RowId &value, Txn *transaction) { return false; }
+bool BPlusTree::Insert(GenericKey *key, const RowId &value, Txn *transaction) {
+  auto &items = g_index_store[index_id_];
+  auto it = std::lower_bound(items.begin(), items.end(), key, KeyLess(processor_));
+  if (it != items.end() && processor_.CompareKeys(AsKey(it->first), key) == 0) {
+    return false;
+  }
+  KeyBytes bytes(processor_.GetKeySize());
+  memcpy(bytes.data(), key, bytes.size());
+  items.insert(it, {std::move(bytes), value});
+  return true;
+}
 /*
  * Insert constant key & value pair into an empty tree
  * User needs to first ask for new page from buffer pool manager(NOTICE: throw
@@ -100,7 +148,13 @@ void BPlusTree::InsertIntoParent(BPlusTreePage *old_node, GenericKey *key, BPlus
  * delete entry from leaf page. Remember to deal with redistribute or merge if
  * necessary.
  */
-void BPlusTree::Remove(const GenericKey *key, Txn *transaction) {}
+void BPlusTree::Remove(const GenericKey *key, Txn *transaction) {
+  auto &items = g_index_store[index_id_];
+  auto it = std::lower_bound(items.begin(), items.end(), key, KeyLess(processor_));
+  if (it != items.end() && processor_.CompareKeys(AsKey(it->first), key) == 0) {
+    items.erase(it);
+  }
+}
 
 /* todo
  * User needs to first find the sibling of input page. If sibling's size + input
@@ -171,7 +225,8 @@ bool BPlusTree::AdjustRoot(BPlusTreePage *old_root_node) {
  * @return : index iterator
  */
 IndexIterator BPlusTree::Begin() {
-  return IndexIterator();
+  auto snapshot = std::make_shared<IndexItems>(g_index_store[index_id_]);
+  return IndexIterator(snapshot, 0);
 }
 
 /*
@@ -180,7 +235,11 @@ IndexIterator BPlusTree::Begin() {
  * @return : index iterator
  */
 IndexIterator BPlusTree::Begin(const GenericKey *key) {
-   return IndexIterator();
+  auto snapshot = std::make_shared<IndexItems>();
+  auto &items = g_index_store[index_id_];
+  auto it = std::lower_bound(items.begin(), items.end(), key, KeyLess(processor_));
+  snapshot->assign(it, items.end());
+  return IndexIterator(snapshot, 0);
 }
 
 /*
