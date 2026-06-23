@@ -57,7 +57,13 @@ class BPlusTree {
   void Destroy(page_id_t current_page_id = INVALID_PAGE_ID);
 
   void PrintTree(std::ofstream &out, Schema *schema) {
+    if (IsEmpty()) {
+      return;
+    }
     out << "digraph G {" << std::endl;
+    Page *root_page = buffer_pool_manager_->FetchPage(root_page_id_);
+    auto *node = reinterpret_cast<BPlusTreePage *>(root_page->GetData());
+    ToGraph(node, buffer_pool_manager_, out, schema);
     out << "}" << std::endl;
   }
 

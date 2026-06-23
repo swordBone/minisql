@@ -22,19 +22,13 @@ struct CheckPoint {
 
 class RecoveryManager {
 public:
-    /**
-    * TODO: Student Implement
-    */
-    void Init(CheckPoint &last_checkpoint) {
+        void Init(CheckPoint &last_checkpoint) {
         persist_lsn_ = last_checkpoint.checkpoint_lsn_;
         active_txns_ = last_checkpoint.active_txns_;
         data_ = last_checkpoint.persist_data_;
     }
 
-    /**
-    * TODO: Student Implement
-    */
-    void RedoPhase() {
+        void RedoPhase() {
         for (auto &entry : log_recs_) {
             auto log = entry.second;
             switch (log->type_) {
@@ -67,10 +61,7 @@ public:
         }
     }
 
-    /**
-    * TODO: Student Implement
-    */
-    void UndoPhase() {
+        void UndoPhase() {
         std::vector<txn_id_t> losers;
         for (auto &entry : active_txns_) {
             losers.push_back(entry.first);

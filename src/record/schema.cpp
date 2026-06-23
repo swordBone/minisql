@@ -1,8 +1,5 @@
 #include "record/schema.h"
 
-/**
- * TODO: Student Implement
- */
 uint32_t Schema::SerializeTo(char *buf) const {
   uint32_t ofs = 0;
   MACH_WRITE_UINT32(buf + ofs, SCHEMA_MAGIC_NUM);

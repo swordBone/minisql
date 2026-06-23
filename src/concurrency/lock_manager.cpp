@@ -10,9 +10,6 @@
 
 void LockManager::SetTxnMgr(TxnManager *txn_mgr) { txn_mgr_ = txn_mgr; }
 
-/**
- * TODO: Student Implement
- */
 bool LockManager::LockShared(Txn *txn, const RowId &rid) {
     if (txn->GetIsolationLevel() == IsolationLevel::kReadUncommitted) {
         txn->SetState(TxnState::kAborted);
@@ -40,9 +37,6 @@ bool LockManager::LockShared(Txn *txn, const RowId &rid) {
     return true;
 }
 
-/**
- * TODO: Student Implement
- */
 bool LockManager::LockExclusive(Txn *txn, const RowId &rid) {
     LockPrepare(txn, rid);
     std::unique_lock<std::mutex> lock(latch_);
@@ -66,9 +60,6 @@ bool LockManager::LockExclusive(Txn *txn, const RowId &rid) {
     return true;
 }
 
-/**
- * TODO: Student Implement
- */
 bool LockManager::LockUpgrade(Txn *txn, const RowId &rid) {
     LockPrepare(txn, rid);
     std::unique_lock<std::mutex> lock(latch_);
@@ -101,9 +92,6 @@ bool LockManager::LockUpgrade(Txn *txn, const RowId &rid) {
     return true;
 }
 
-/**
- * TODO: Student Implement
- */
 bool LockManager::Unlock(Txn *txn, const RowId &rid) {
     std::unique_lock<std::mutex> lock(latch_);
     auto table_it = lock_table_.find(rid);
@@ -128,9 +116,6 @@ bool LockManager::Unlock(Txn *txn, const RowId &rid) {
     return true;
 }
 
-/**
- * TODO: Student Implement
- */
 void LockManager::LockPrepare(Txn *txn, const RowId &rid) {
     if (txn->GetState() == TxnState::kShrinking) {
         txn->SetState(TxnState::kAborted);
@@ -141,9 +126,6 @@ void LockManager::LockPrepare(Txn *txn, const RowId &rid) {
     }
 }
 
-/**
- * TODO: Student Implement
- */
 void LockManager::CheckAbort(Txn *txn, LockManager::LockRequestQueue &req_queue) {
     if (txn->GetState() == TxnState::kAborted) {
         req_queue.EraseLockRequest(txn->GetTxnId());
@@ -154,14 +136,8 @@ void LockManager::CheckAbort(Txn *txn, LockManager::LockRequestQueue &req_queue)
     }
 }
 
-/**
- * TODO: Student Implement
- */
 void LockManager::AddEdge(txn_id_t t1, txn_id_t t2) { waits_for_[t1].insert(t2); }
 
-/**
- * TODO: Student Implement
- */
 void LockManager::RemoveEdge(txn_id_t t1, txn_id_t t2) {
     auto it = waits_for_.find(t1);
     if (it == waits_for_.end()) return;
@@ -169,9 +145,6 @@ void LockManager::RemoveEdge(txn_id_t t1, txn_id_t t2) {
     if (it->second.empty()) waits_for_.erase(it);
 }
 
-/**
- * TODO: Student Implement
- */
 bool LockManager::HasCycle(txn_id_t &newest_tid_in_cycle) {
     std::unordered_set<txn_id_t> visited;
     std::unordered_set<txn_id_t> in_stack;
@@ -228,9 +201,6 @@ void LockManager::DeleteNode(txn_id_t txn_id) {
     }
 }
 
-/**
- * TODO: Student Implement
- */
 void LockManager::RunCycleDetection() {
     while (enable_cycle_detection_) {
         std::this_thread::sleep_for(cycle_detection_interval_);
@@ -248,9 +218,6 @@ void LockManager::RunCycleDetection() {
     }
 }
 
-/**
- * TODO: Student Implement
- */
 std::vector<std::pair<txn_id_t, txn_id_t>> LockManager::GetEdgeList() {
     std::vector<std::pair<txn_id_t, txn_id_t>> result;
     for (auto &entry: waits_for_) {

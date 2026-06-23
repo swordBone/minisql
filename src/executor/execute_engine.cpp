@@ -5,6 +5,8 @@
 #include <sys/types.h>
 
 #include <chrono>
+#include <fstream>
+#include <set>
 
 #include "common/result_writer.h"
 #include "executor/executors/delete_executor.h"
@@ -16,6 +18,34 @@
 #include "glog/logging.h"
 #include "planner/planner.h"
 #include "utils/utils.h"
+
+extern "C" {
+int yyparse(void);
+#include "parser/minisql_lex.h"
+}
+
+namespace {
+
+bool NoDatabaseSelected(ExecuteContext *context) {
+  if (context != nullptr) {
+    return false;
+  }
+  std::cout << "No database selected" << std::endl;
+  return true;
+}
+
+std::vector<std::string> CollectIdentifierList(pSyntaxNode node) {
+  std::vector<std::string> identifiers;
+  if (node == nullptr) {
+    return identifiers;
+  }
+  for (auto item = node->child_; item != nullptr; item = item->next_) {
+    identifiers.emplace_back(item->val_);
+  }
+  return identifiers;
+}
+
+}  // namespace
 
 ExecuteEngine::ExecuteEngine() {
   char path[] = "./databases";
@@ -337,54 +367,161 @@ dberr_t ExecuteEngine::ExecuteShowTables(pSyntaxNode ast, ExecuteContext *contex
   return DB_SUCCESS;
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t ExecuteEngine::ExecuteCreateTable(pSyntaxNode ast, ExecuteContext *context) {
 #ifdef ENABLE_EXECUTE_DEBUG
   LOG(INFO) << "ExecuteCreateTable" << std::endl;
 #endif
-  return DB_FAILED;
+  if (NoDatabaseSelected(context)) {
+    return DB_FAILED;
+  }
+  const std::string table_name = ast->child_->val_;
+  pSyntaxNode definition_list = ast->child_->next_->child_;
+
+  std::set<std::string> primary_keys;
+  for (auto node = definition_list; node != nullptr; node = node->next_) {
+    if (node->type_ == kNodeColumnList && node->val_ != nullptr && std::string(node->val_) == "primary keys") {
+      for (auto key = node->child_; key != nullptr; key = key->next_) {
+        primary_keys.insert(key->val_);
+      }
+    }
+  }
+
+  std::vector<Column *> columns;
+  std::vector<std::string> unique_columns;
+  uint32_t column_index = 0;
+  for (auto node = definition_list; node != nullptr; node = node->next_) {
+    if (node->type_ != kNodeColumnDefinition) {
+      continue;
+    }
+    const std::string column_name = node->child_->val_;
+    pSyntaxNode type_node = node->child_->next_;
+    const std::string type_name = type_node->val_;
+    bool unique = (node->val_ != nullptr && std::string(node->val_) == "unique") ||
+                  primary_keys.find(column_name) != primary_keys.end();
+    if (unique) {
+      unique_columns.emplace_back(column_name);
+    }
+
+    if (type_name == "int") {
+      columns.emplace_back(new Column(column_name, TypeId::kTypeInt, column_index, false, unique));
+    } else if (type_name == "float") {
+      columns.emplace_back(new Column(column_name, TypeId::kTypeFloat, column_index, false, unique));
+    } else if (type_name == "char") {
+      uint32_t length = std::stoul(type_node->child_->val_);
+      columns.emplace_back(new Column(column_name, TypeId::kTypeChar, length, column_index, false, unique));
+    } else {
+      for (auto column : columns) {
+        delete column;
+      }
+      return DB_FAILED;
+    }
+    column_index++;
+  }
+
+  auto schema = std::make_unique<Schema>(columns);
+  TableInfo *table_info = nullptr;
+  dberr_t result = context->GetCatalog()->CreateTable(table_name, schema.get(), nullptr, table_info);
+  if (result != DB_SUCCESS) {
+    return result;
+  }
+
+  for (const auto &column_name : unique_columns) {
+    IndexInfo *index_info = nullptr;
+    std::string index_name = table_name + "_" + column_name + "_auto_idx";
+    result = context->GetCatalog()->CreateIndex(table_name, index_name, {column_name}, nullptr, index_info, "bptree");
+    if (result != DB_SUCCESS) {
+      return result;
+    }
+  }
+  return DB_SUCCESS;
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t ExecuteEngine::ExecuteDropTable(pSyntaxNode ast, ExecuteContext *context) {
 #ifdef ENABLE_EXECUTE_DEBUG
   LOG(INFO) << "ExecuteDropTable" << std::endl;
 #endif
- return DB_FAILED;
+  if (NoDatabaseSelected(context)) {
+    return DB_FAILED;
+  }
+  return context->GetCatalog()->DropTable(ast->child_->val_);
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t ExecuteEngine::ExecuteShowIndexes(pSyntaxNode ast, ExecuteContext *context) {
 #ifdef ENABLE_EXECUTE_DEBUG
   LOG(INFO) << "ExecuteShowIndexes" << std::endl;
 #endif
-  return DB_FAILED;
+  if (NoDatabaseSelected(context)) {
+    return DB_FAILED;
+  }
+  std::vector<TableInfo *> tables;
+  dberr_t result = context->GetCatalog()->GetTables(tables);
+  if (result != DB_SUCCESS || tables.empty()) {
+    std::cout << "Empty set (0.00 sec)" << std::endl;
+    return DB_SUCCESS;
+  }
+
+  std::vector<std::pair<std::string, std::string>> rows;
+  uint32_t table_width = 5;
+  uint32_t index_width = 5;
+  for (auto table : tables) {
+    std::vector<IndexInfo *> indexes;
+    context->GetCatalog()->GetTableIndexes(table->GetTableName(), indexes);
+    for (auto index : indexes) {
+      rows.emplace_back(table->GetTableName(), index->GetIndexName());
+      table_width = std::max(table_width, static_cast<uint32_t>(table->GetTableName().size()));
+      index_width = std::max(index_width, static_cast<uint32_t>(index->GetIndexName().size()));
+    }
+  }
+  if (rows.empty()) {
+    std::cout << "Empty set (0.00 sec)" << std::endl;
+    return DB_SUCCESS;
+  }
+
+  std::cout << "+" << std::setfill('-') << std::setw(table_width + 2) << ""
+            << "+" << std::setw(index_width + 2) << ""
+            << "+" << std::endl;
+  std::cout << "| " << std::left << std::setfill(' ') << std::setw(table_width) << "Table"
+            << " | " << std::setw(index_width) << "Index"
+            << " |" << std::endl;
+  std::cout << "+" << std::setfill('-') << std::setw(table_width + 2) << ""
+            << "+" << std::setw(index_width + 2) << ""
+            << "+" << std::endl;
+  for (const auto &row : rows) {
+    std::cout << "| " << std::left << std::setfill(' ') << std::setw(table_width) << row.first
+              << " | " << std::setw(index_width) << row.second << " |" << std::endl;
+  }
+  std::cout << "+" << std::setfill('-') << std::setw(table_width + 2) << ""
+            << "+" << std::setw(index_width + 2) << ""
+            << "+" << std::endl;
+  return DB_SUCCESS;
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t ExecuteEngine::ExecuteCreateIndex(pSyntaxNode ast, ExecuteContext *context) {
 #ifdef ENABLE_EXECUTE_DEBUG
   LOG(INFO) << "ExecuteCreateIndex" << std::endl;
 #endif
-  return DB_FAILED;
+  if (NoDatabaseSelected(context)) {
+    return DB_FAILED;
+  }
+  const std::string index_name = ast->child_->val_;
+  const std::string table_name = ast->child_->next_->val_;
+  std::vector<std::string> index_keys = CollectIdentifierList(ast->child_->next_->next_);
+  std::string index_type = "bptree";
+  if (ast->child_->next_->next_->next_ != nullptr && ast->child_->next_->next_->next_->child_ != nullptr) {
+    index_type = ast->child_->next_->next_->next_->child_->val_;
+  }
+  IndexInfo *index_info = nullptr;
+  return context->GetCatalog()->CreateIndex(table_name, index_name, index_keys, nullptr, index_info, index_type);
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t ExecuteEngine::ExecuteDropIndex(pSyntaxNode ast, ExecuteContext *context) {
 #ifdef ENABLE_EXECUTE_DEBUG
   LOG(INFO) << "ExecuteDropIndex" << std::endl;
 #endif
-  return DB_FAILED;
+  if (NoDatabaseSelected(context)) {
+    return DB_FAILED;
+  }
+  return context->GetCatalog()->DropIndex("", ast->child_->val_);
 }
 
 dberr_t ExecuteEngine::ExecuteTrxBegin(pSyntaxNode ast, ExecuteContext *context) {
@@ -408,22 +545,64 @@ dberr_t ExecuteEngine::ExecuteTrxRollback(pSyntaxNode ast, ExecuteContext *conte
   return DB_FAILED;
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t ExecuteEngine::ExecuteExecfile(pSyntaxNode ast, ExecuteContext *context) {
 #ifdef ENABLE_EXECUTE_DEBUG
   LOG(INFO) << "ExecuteExecfile" << std::endl;
 #endif
-  return DB_FAILED;
+  if (ast->child_ == nullptr || ast->child_->val_ == nullptr) {
+    return DB_FAILED;
+  }
+  std::ifstream input(ast->child_->val_);
+  if (!input.is_open()) {
+    std::cout << "Cannot open file: " << ast->child_->val_ << std::endl;
+    return DB_FAILED;
+  }
+
+  auto start_time = std::chrono::system_clock::now();
+  std::string command;
+  char ch;
+  dberr_t final_result = DB_SUCCESS;
+  while (input.get(ch)) {
+    command.push_back(ch);
+    if (ch != ';') {
+      continue;
+    }
+    YY_BUFFER_STATE buffer = yy_scan_string(command.c_str());
+    if (buffer == nullptr) {
+      return DB_FAILED;
+    }
+    yy_switch_to_buffer(buffer);
+    MinisqlParserInit();
+    yyparse();
+    if (MinisqlParserGetError()) {
+      std::cout << MinisqlParserGetErrorMessage() << std::endl;
+      final_result = DB_FAILED;
+    } else {
+      dberr_t result = Execute(MinisqlGetParserRootNode());
+      if (result == DB_QUIT) {
+        final_result = DB_QUIT;
+      } else if (result != DB_SUCCESS) {
+        final_result = result;
+      }
+    }
+    MinisqlParserFinish();
+    yy_delete_buffer(buffer);
+    yylex_destroy();
+    command.clear();
+    if (final_result == DB_QUIT) {
+      break;
+    }
+  }
+  auto stop_time = std::chrono::system_clock::now();
+  double duration_time =
+      double((std::chrono::duration_cast<std::chrono::milliseconds>(stop_time - start_time)).count());
+  std::cout << "Execfile finished in " << duration_time << " ms" << std::endl;
+  return final_result;
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t ExecuteEngine::ExecuteQuit(pSyntaxNode ast, ExecuteContext *context) {
 #ifdef ENABLE_EXECUTE_DEBUG
   LOG(INFO) << "ExecuteQuit" << std::endl;
 #endif
- return DB_FAILED;
+  return DB_QUIT;
 }

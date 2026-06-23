@@ -47,9 +47,6 @@ void DiskManager::WritePage(page_id_t logical_page_id, const char *page_data) {
   WritePhysicalPage(MapPageId(logical_page_id), page_data);
 }
 
-/**
- * TODO: Student Implement
- */
 page_id_t DiskManager::AllocatePage() {
   std::scoped_lock<std::recursive_mutex> lock(db_io_latch_);
   auto meta_page = reinterpret_cast<DiskFileMetaPage *>(meta_data_);
@@ -83,9 +80,6 @@ page_id_t DiskManager::AllocatePage() {
   return static_cast<page_id_t>(extent_id * BITMAP_SIZE + page_offset);
 }
 
-/**
- * TODO: Student Implement
- */
 void DiskManager::DeAllocatePage(page_id_t logical_page_id) {
   ASSERT(logical_page_id >= 0, "Invalid page id.");
   std::scoped_lock<std::recursive_mutex> lock(db_io_latch_);
@@ -106,9 +100,6 @@ void DiskManager::DeAllocatePage(page_id_t logical_page_id) {
   }
 }
 
-/**
- * TODO: Student Implement
- */
 bool DiskManager::IsPageFree(page_id_t logical_page_id) {
   ASSERT(logical_page_id >= 0, "Invalid page id.");
   std::scoped_lock<std::recursive_mutex> lock(db_io_latch_);
@@ -124,9 +115,6 @@ bool DiskManager::IsPageFree(page_id_t logical_page_id) {
   return bitmap_page->IsPageFree(page_offset);
 }
 
-/**
- * TODO: Student Implement
- */
 page_id_t DiskManager::MapPageId(page_id_t logical_page_id) {
   return logical_page_id + 2 + logical_page_id / BITMAP_SIZE;
 }

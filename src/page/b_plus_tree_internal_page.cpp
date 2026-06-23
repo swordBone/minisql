@@ -7,9 +7,6 @@
 #define key_off 0
 #define val_off GetKeySize()
 
-/**
- * TODO: Student Implement
- */
 /*****************************************************************************
  * HELPER METHODS AND UTILITIES
  *****************************************************************************/
@@ -19,6 +16,14 @@
  * max page size
  */
 void InternalPage::Init(page_id_t page_id, page_id_t parent_id, int key_size, int max_size) {
+  SetPageType(IndexPageType::INTERNAL_PAGE);
+  SetKeySize(key_size);
+  SetSize(0);
+  SetMaxSize(max_size == UNDEFINED_SIZE ? static_cast<int>((PAGE_SIZE - INTERNAL_PAGE_HEADER_SIZE) /
+                                                           (key_size + sizeof(page_id_t)))
+                                        : max_size);
+  SetParentPageId(parent_id);
+  SetPageId(page_id);
 }
 /*
  * Helper method to get/set the key associated with input "index"(a.k.a
@@ -65,7 +70,22 @@ void InternalPage::PairCopy(void *dest, void *src, int pair_num) {
  * 用了二分查找
  */
 page_id_t InternalPage::Lookup(const GenericKey *key, const KeyManager &KM) {
-  return INVALID_PAGE_ID;
+  if (GetSize() == 0) {
+    return INVALID_PAGE_ID;
+  }
+  int left = 1;
+  int right = GetSize() - 1;
+  int result = 0;
+  while (left <= right) {
+    int mid = left + (right - left) / 2;
+    if (KM.CompareKeys(KeyAt(mid), key) <= 0) {
+      result = mid;
+      left = mid + 1;
+    } else {
+      right = mid - 1;
+    }
+  }
+  return ValueAt(result);
 }
 
 /*****************************************************************************
@@ -78,6 +98,10 @@ page_id_t InternalPage::Lookup(const GenericKey *key, const KeyManager &KM) {
  * NOTE: This method is only called within InsertIntoParent()(b_plus_tree.cpp)
  */
 void InternalPage::PopulateNewRoot(const page_id_t &old_value, GenericKey *new_key, const page_id_t &new_value) {
+  SetValueAt(0, old_value);
+  SetKeyAt(1, new_key);
+  SetValueAt(1, new_value);
+  SetSize(2);
 }
 
 /*
@@ -86,7 +110,18 @@ void InternalPage::PopulateNewRoot(const page_id_t &old_value, GenericKey *new_k
  * @return:  new size after insertion
  */
 int InternalPage::InsertNodeAfter(const page_id_t &old_value, GenericKey *new_key, const page_id_t &new_value) {
-  return 0;
+  int index = ValueIndex(old_value);
+  if (index < 0) {
+    return GetSize();
+  }
+  int insert_index = index + 1;
+  if (insert_index < GetSize()) {
+    PairCopy(PairPtrAt(insert_index + 1), PairPtrAt(insert_index), GetSize() - insert_index);
+  }
+  SetKeyAt(insert_index, new_key);
+  SetValueAt(insert_index, new_value);
+  IncreaseSize(1);
+  return GetSize();
 }
 
 /*****************************************************************************
@@ -97,6 +132,10 @@ int InternalPage::InsertNodeAfter(const page_id_t &old_value, GenericKey *new_ke
  * buffer_pool_manager 是干嘛的？传给CopyNFrom()用于Fetch数据页
  */
 void InternalPage::MoveHalfTo(InternalPage *recipient, BufferPoolManager *buffer_pool_manager) {
+  int move_count = GetSize() / 2;
+  int start = GetSize() - move_count;
+  recipient->CopyNFrom(PairPtrAt(start), move_count, buffer_pool_manager);
+  SetSize(start);
 }
 
 /* Copy entries into me, starting from {items} and copy {size} entries.
@@ -105,6 +144,18 @@ void InternalPage::MoveHalfTo(InternalPage *recipient, BufferPoolManager *buffer
  *
  */
 void InternalPage::CopyNFrom(void *src, int size, BufferPoolManager *buffer_pool_manager) {
+  int old_size = GetSize();
+  PairCopy(PairPtrAt(old_size), src, size);
+  IncreaseSize(size);
+  for (int i = old_size; i < old_size + size; i++) {
+    auto child_page = buffer_pool_manager->FetchPage(ValueAt(i));
+    if (child_page == nullptr) {
+      continue;
+    }
+    auto child = reinterpret_cast<BPlusTreePage *>(child_page->GetData());
+    child->SetParentPageId(GetPageId());
+    buffer_pool_manager->UnpinPage(ValueAt(i), true);
+  }
 }
 
 /*****************************************************************************
@@ -116,6 +167,13 @@ void InternalPage::CopyNFrom(void *src, int size, BufferPoolManager *buffer_pool
  * NOTE: store key&value pair continuously after deletion
  */
 void InternalPage::Remove(int index) {
+  if (index < 0 || index >= GetSize()) {
+    return;
+  }
+  if (index + 1 < GetSize()) {
+    PairCopy(PairPtrAt(index), PairPtrAt(index + 1), GetSize() - index - 1);
+  }
+  IncreaseSize(-1);
 }
 
 /*
@@ -123,7 +181,9 @@ void InternalPage::Remove(int index) {
  * NOTE: only call this method within AdjustRoot()(in b_plus_tree.cpp)
  */
 page_id_t InternalPage::RemoveAndReturnOnlyChild() {
-  return 0;
+  page_id_t child = ValueAt(0);
+  SetSize(0);
+  return child;
 }
 
 /*****************************************************************************
@@ -137,6 +197,9 @@ page_id_t InternalPage::RemoveAndReturnOnlyChild() {
  * pages that are moved to the recipient
  */
 void InternalPage::MoveAllTo(InternalPage *recipient, GenericKey *middle_key, BufferPoolManager *buffer_pool_manager) {
+  SetKeyAt(0, middle_key);
+  recipient->CopyNFrom(PairPtrAt(0), GetSize(), buffer_pool_manager);
+  SetSize(0);
 }
 
 /*****************************************************************************
@@ -152,6 +215,11 @@ void InternalPage::MoveAllTo(InternalPage *recipient, GenericKey *middle_key, Bu
  */
 void InternalPage::MoveFirstToEndOf(InternalPage *recipient, GenericKey *middle_key,
                                     BufferPoolManager *buffer_pool_manager) {
+  recipient->CopyLastFrom(middle_key, ValueAt(0), buffer_pool_manager);
+  if (GetSize() > 1) {
+    PairCopy(PairPtrAt(0), PairPtrAt(1), GetSize() - 1);
+  }
+  IncreaseSize(-1);
 }
 
 /* Append an entry at the end.
@@ -159,6 +227,15 @@ void InternalPage::MoveFirstToEndOf(InternalPage *recipient, GenericKey *middle_
  * So I need to 'adopt' it by changing its parent page id, which needs to be persisted with BufferPoolManger
  */
 void InternalPage::CopyLastFrom(GenericKey *key, const page_id_t value, BufferPoolManager *buffer_pool_manager) {
+  SetKeyAt(GetSize(), key);
+  SetValueAt(GetSize(), value);
+  IncreaseSize(1);
+  auto child_page = buffer_pool_manager->FetchPage(value);
+  if (child_page != nullptr) {
+    auto child = reinterpret_cast<BPlusTreePage *>(child_page->GetData());
+    child->SetParentPageId(GetPageId());
+    buffer_pool_manager->UnpinPage(value, true);
+  }
 }
 
 /*
@@ -170,6 +247,9 @@ void InternalPage::CopyLastFrom(GenericKey *key, const page_id_t value, BufferPo
  */
 void InternalPage::MoveLastToFrontOf(InternalPage *recipient, GenericKey *middle_key,
                                      BufferPoolManager *buffer_pool_manager) {
+  recipient->SetKeyAt(0, middle_key);
+  recipient->CopyFirstFrom(ValueAt(GetSize() - 1), buffer_pool_manager);
+  IncreaseSize(-1);
 }
 
 /* Append an entry at the beginning.
@@ -177,4 +257,15 @@ void InternalPage::MoveLastToFrontOf(InternalPage *recipient, GenericKey *middle
  * So I need to 'adopt' it by changing its parent page id, which needs to be persisted with BufferPoolManger
  */
 void InternalPage::CopyFirstFrom(const page_id_t value, BufferPoolManager *buffer_pool_manager) {
+  if (GetSize() > 0) {
+    PairCopy(PairPtrAt(1), PairPtrAt(0), GetSize());
+  }
+  SetValueAt(0, value);
+  IncreaseSize(1);
+  auto child_page = buffer_pool_manager->FetchPage(value);
+  if (child_page != nullptr) {
+    auto child = reinterpret_cast<BPlusTreePage *>(child_page->GetData());
+    child->SetParentPageId(GetPageId());
+    buffer_pool_manager->UnpinPage(value, true);
+  }
 }

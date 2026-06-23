@@ -22,9 +22,6 @@ enum class LogRecType {
 using KeyType = std::string;
 using ValType = int32_t;
 
-/**
- * TODO: Student Implement
- */
 struct LogRec {
     LogRec() = default;
 
@@ -47,9 +44,6 @@ lsn_t LogRec::next_lsn_ = 0;
 
 typedef std::shared_ptr<LogRec> LogRecPtr;
 
-/**
- * TODO: Student Implement
- */
 static LogRecPtr CreateInsertLog(txn_id_t txn_id, KeyType ins_key, ValType ins_val) {
     auto log = std::make_shared<LogRec>();
     log->type_ = LogRecType::kInsert;
@@ -62,9 +56,6 @@ static LogRecPtr CreateInsertLog(txn_id_t txn_id, KeyType ins_key, ValType ins_v
     return log;
 }
 
-/**
- * TODO: Student Implement
- */
 static LogRecPtr CreateDeleteLog(txn_id_t txn_id, KeyType del_key, ValType del_val) {
     auto log = std::make_shared<LogRec>();
     log->type_ = LogRecType::kDelete;
@@ -77,9 +68,6 @@ static LogRecPtr CreateDeleteLog(txn_id_t txn_id, KeyType del_key, ValType del_v
     return log;
 }
 
-/**
- * TODO: Student Implement
- */
 static LogRecPtr CreateUpdateLog(txn_id_t txn_id, KeyType old_key, ValType old_val, KeyType new_key, ValType new_val) {
     auto log = std::make_shared<LogRec>();
     log->type_ = LogRecType::kUpdate;
@@ -94,9 +82,6 @@ static LogRecPtr CreateUpdateLog(txn_id_t txn_id, KeyType old_key, ValType old_v
     return log;
 }
 
-/**
- * TODO: Student Implement
- */
 static LogRecPtr CreateBeginLog(txn_id_t txn_id) {
     auto log = std::make_shared<LogRec>();
     log->type_ = LogRecType::kBegin;
@@ -107,9 +92,6 @@ static LogRecPtr CreateBeginLog(txn_id_t txn_id) {
     return log;
 }
 
-/**
- * TODO: Student Implement
- */
 static LogRecPtr CreateCommitLog(txn_id_t txn_id) {
     auto log = std::make_shared<LogRec>();
     log->type_ = LogRecType::kCommit;
@@ -120,9 +102,6 @@ static LogRecPtr CreateCommitLog(txn_id_t txn_id) {
     return log;
 }
 
-/**
- * TODO: Student Implement
- */
 static LogRecPtr CreateAbortLog(txn_id_t txn_id) {
     auto log = std::make_shared<LogRec>();
     log->type_ = LogRecType::kAbort;

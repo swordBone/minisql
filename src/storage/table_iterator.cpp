@@ -3,9 +3,6 @@
 #include "common/macros.h"
 #include "storage/table_heap.h"
 
-/**
- * TODO: Student Implement
- */
 TableIterator::TableIterator(TableHeap *table_heap, RowId rid, Txn *txn)
     : table_heap_(table_heap), rid_(rid), txn_(txn) {
   if (table_heap_ != nullptr && !(rid_ == INVALID_ROWID)) {

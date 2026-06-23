@@ -1,8 +1,5 @@
 #include "storage/table_heap.h"
 
-/**
- * TODO: Student Implement
- */
 bool TableHeap::InsertTuple(Row &row, Txn *txn) {
   if (row.GetSerializedSize(schema_) > TablePage::SIZE_MAX_ROW) {
     return false;
@@ -60,9 +57,6 @@ bool TableHeap::MarkDelete(const RowId &rid, Txn *txn) {
   return true;
 }
 
-/**
- * TODO: Student Implement
- */
 bool TableHeap::UpdateTuple(Row &row, const RowId &rid, Txn *txn) {
   auto page = reinterpret_cast<TablePage *>(buffer_pool_manager_->FetchPage(rid.GetPageId()));
   if (page == nullptr) {
@@ -79,9 +73,6 @@ bool TableHeap::UpdateTuple(Row &row, const RowId &rid, Txn *txn) {
   return result;
 }
 
-/**
- * TODO: Student Implement
- */
 void TableHeap::ApplyDelete(const RowId &rid, Txn *txn) {
   auto page = reinterpret_cast<TablePage *>(buffer_pool_manager_->FetchPage(rid.GetPageId()));
   assert(page != nullptr);
@@ -102,9 +93,6 @@ void TableHeap::RollbackDelete(const RowId &rid, Txn *txn) {
   buffer_pool_manager_->UnpinPage(page->GetTablePageId(), true);
 }
 
-/**
- * TODO: Student Implement
- */
 bool TableHeap::GetTuple(Row *row, Txn *txn) {
   auto page = reinterpret_cast<TablePage *>(buffer_pool_manager_->FetchPage(row->GetRowId().GetPageId()));
   if (page == nullptr) {
@@ -129,9 +117,6 @@ void TableHeap::DeleteTable(page_id_t page_id) {
   }
 }
 
-/**
- * TODO: Student Implement
- */
 TableIterator TableHeap::Begin(Txn *txn) {
   page_id_t page_id = first_page_id_;
   while (page_id != INVALID_PAGE_ID) {
@@ -151,7 +136,4 @@ TableIterator TableHeap::Begin(Txn *txn) {
   return End();
 }
 
-/**
- * TODO: Student Implement
- */
 TableIterator TableHeap::End() { return TableIterator(this, INVALID_ROWID, nullptr); }

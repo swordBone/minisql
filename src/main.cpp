@@ -1,9 +1,6 @@
 #include <cstdio>
-
 #include "executor/execute_engine.h"
 #include "glog/logging.h"
-#include "parser/syntax_tree_printer.h"
-#include "utils/tree_file_mgr.h"
 
 extern "C" {
 int yyparse(void);
@@ -23,12 +20,16 @@ void InputCommand(char *input, const int len) {
   memset(input, 0, len);
   printf("minisql > ");
   int i = 0;
-  char ch;
-  while ((ch = getchar()) != ';') {
-    input[i++] = ch;
+  int ch;
+  while ((ch = getchar()) != EOF && ch != ';') {
+    if (i < len - 2) {
+      input[i++] = static_cast<char>(ch);
+    }
   }
-  input[i] = ch;  // ;
-  getchar();      // remove enter
+  if (ch == ';') {
+    input[i++] = static_cast<char>(ch);
+  }
+  input[i] = '\0';
 }
 
 int main(int argc, char **argv) {
@@ -38,10 +39,6 @@ int main(int argc, char **argv) {
   char cmd[buf_size];
   // executor engine
   ExecuteEngine engine;
-  // for print syntax tree
-  TreeFileManagers syntax_tree_file_mgr("syntax_tree_");
-  uint32_t syntax_tree_id = 0;
-
   while (1) {
     // read from buffer
     InputCommand(cmd, buf_size);
@@ -64,10 +61,7 @@ int main(int argc, char **argv) {
       // error
       printf("%s\n", MinisqlParserGetErrorMessage());
     } else {
-      // Comment them out if you don't need to debug the syntax tree
       printf("[INFO] Sql syntax parse ok!\n");
-      SyntaxTreePrinter printer(MinisqlGetParserRootNode());
-      printer.PrintTree(syntax_tree_file_mgr[syntax_tree_id++]);
     }
 
     auto result = engine.Execute(MinisqlGetParserRootNode());

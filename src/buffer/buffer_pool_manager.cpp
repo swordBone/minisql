@@ -22,9 +22,6 @@ BufferPoolManager::~BufferPoolManager() {
   delete replacer_;
 }
 
-/**
- * TODO: Student Implement
- */
 Page *BufferPoolManager::FetchPage(page_id_t page_id) {
   // 1.     Search the page table for the requested page (P).
   // 1.1    If P exists, pin it and return it immediately.
@@ -61,9 +58,6 @@ Page *BufferPoolManager::FetchPage(page_id_t page_id) {
   return page;
 }
 
-/**
- * TODO: Student Implement
- */
 Page *BufferPoolManager::NewPage(page_id_t &page_id) {
   // 0.   Make sure you call AllocatePage!
   // 1.   If all the pages in the buffer pool are pinned, return nullptr.
@@ -91,9 +85,6 @@ Page *BufferPoolManager::NewPage(page_id_t &page_id) {
   return page;
 }
 
-/**
- * TODO: Student Implement
- */
 bool BufferPoolManager::DeletePage(page_id_t page_id) {
   // 0.   Make sure you call DeallocatePage!
   // 1.   Search the page table for the requested page (P).
@@ -121,9 +112,6 @@ bool BufferPoolManager::DeletePage(page_id_t page_id) {
   return true;
 }
 
-/**
- * TODO: Student Implement
- */
 bool BufferPoolManager::UnpinPage(page_id_t page_id, bool is_dirty) {
   std::scoped_lock<std::recursive_mutex> lock(latch_);
   auto it = page_table_.find(page_id);
@@ -142,9 +130,6 @@ bool BufferPoolManager::UnpinPage(page_id_t page_id, bool is_dirty) {
   return true;
 }
 
-/**
- * TODO: Student Implement
- */
 bool BufferPoolManager::FlushPage(page_id_t page_id) {
   std::scoped_lock<std::recursive_mutex> lock(latch_);
   auto it = page_table_.find(page_id);

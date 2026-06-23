@@ -35,9 +35,6 @@ Column::Column(const Column *other)
       nullable_(other->nullable_),
       unique_(other->unique_) {}
 
-/**
-* TODO: Student Implement
-*/
 uint32_t Column::SerializeTo(char *buf) const {
   uint32_t ofs = 0;
   MACH_WRITE_UINT32(buf + ofs, COLUMN_MAGIC_NUM);
@@ -60,16 +57,10 @@ uint32_t Column::SerializeTo(char *buf) const {
   return ofs;
 }
 
-/**
- * TODO: Student Implement
- */
 uint32_t Column::GetSerializedSize() const {
   return sizeof(uint32_t) * 7 + name_.size();
 }
 
-/**
- * TODO: Student Implement
- */
 uint32_t Column::DeserializeFrom(char *buf, Column *&column) {
   uint32_t ofs = 0;
   uint32_t magic_num = MACH_READ_UINT32(buf + ofs);

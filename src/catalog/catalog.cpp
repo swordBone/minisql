@@ -51,18 +51,12 @@ CatalogMeta *CatalogMeta::DeserializeFrom(char *buf) {
   return meta;
 }
 
-/**
- * TODO: Student Implement
- */
 uint32_t CatalogMeta::GetSerializedSize() const {
   return 12 + 8 * (table_meta_pages_.size() + index_meta_pages_.size());
 }
 
 CatalogMeta::CatalogMeta() {}
 
-/**
- * TODO: Student Implement
- */
 CatalogManager::CatalogManager(BufferPoolManager *buffer_pool_manager, LockManager *lock_manager,
                                LogManager *log_manager, bool init)
     : buffer_pool_manager_(buffer_pool_manager), lock_manager_(lock_manager), log_manager_(log_manager) {
@@ -97,9 +91,6 @@ CatalogManager::~CatalogManager() {
   }
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::CreateTable(const string &table_name, TableSchema *schema, Txn *txn, TableInfo *&table_info) {
   if (table_names_.find(table_name) != table_names_.end()) {
     return DB_TABLE_ALREADY_EXIST;
@@ -125,9 +116,6 @@ dberr_t CatalogManager::CreateTable(const string &table_name, TableSchema *schem
   return FlushCatalogMetaPage();
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::GetTable(const string &table_name, TableInfo *&table_info) {
   auto it = table_names_.find(table_name);
   if (it == table_names_.end()) {
@@ -137,9 +125,6 @@ dberr_t CatalogManager::GetTable(const string &table_name, TableInfo *&table_inf
   return GetTable(it->second, table_info);
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::GetTables(vector<TableInfo *> &tables) const {
   tables.clear();
   for (auto &entry : tables_) {
@@ -148,9 +133,6 @@ dberr_t CatalogManager::GetTables(vector<TableInfo *> &tables) const {
   return DB_SUCCESS;
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::CreateIndex(const std::string &table_name, const string &index_name,
                                     const std::vector<std::string> &index_keys, Txn *txn, IndexInfo *&index_info,
                                     const string &index_type) {
@@ -184,15 +166,17 @@ dberr_t CatalogManager::CreateIndex(const std::string &table_name, const string 
   buffer_pool_manager_->UnpinPage(meta_page_id, true);
   index_info = IndexInfo::Create();
   index_info->Init(index_meta, table_info, buffer_pool_manager_);
+  for (auto iter = table_info->GetTableHeap()->Begin(txn); iter != table_info->GetTableHeap()->End(); ++iter) {
+    Row key_row;
+    iter->GetKeyFromRow(table_info->GetSchema(), index_info->GetIndexKeySchema(), key_row);
+    index_info->GetIndex()->InsertEntry(key_row, iter->GetRowId(), txn);
+  }
   indexes_[index_id] = index_info;
   index_names_[table_name][index_name] = index_id;
   catalog_meta_->index_meta_pages_[index_id] = meta_page_id;
   return FlushCatalogMetaPage();
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::GetIndex(const std::string &table_name, const std::string &index_name,
                                  IndexInfo *&index_info) const {
   auto table_it = index_names_.find(table_name);
@@ -209,14 +193,14 @@ dberr_t CatalogManager::GetIndex(const std::string &table_name, const std::strin
   return DB_SUCCESS;
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::GetTableIndexes(const std::string &table_name, std::vector<IndexInfo *> &indexes) const {
   indexes.clear();
+  if (table_names_.find(table_name) == table_names_.end()) {
+    return DB_TABLE_NOT_EXIST;
+  }
   auto table_it = index_names_.find(table_name);
   if (table_it == index_names_.end()) {
-    return DB_TABLE_NOT_EXIST;
+    return DB_SUCCESS;
   }
   for (auto &entry : table_it->second) {
     indexes.push_back(indexes_.at(entry.second));
@@ -224,9 +208,6 @@ dberr_t CatalogManager::GetTableIndexes(const std::string &table_name, std::vect
   return DB_SUCCESS;
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::DropTable(const string &table_name) {
   auto it = table_names_.find(table_name);
   if (it == table_names_.end()) {
@@ -235,10 +216,15 @@ dberr_t CatalogManager::DropTable(const string &table_name) {
   return DropTable(it->second);
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::DropIndex(const string &table_name, const string &index_name) {
+  if (table_name.empty()) {
+    for (auto &entry : index_names_) {
+      if (entry.second.find(index_name) != entry.second.end()) {
+        return DropIndex(entry.first, index_name);
+      }
+    }
+    return DB_INDEX_NOT_FOUND;
+  }
   auto table_it = index_names_.find(table_name);
   if (table_it == index_names_.end()) {
     return DB_INDEX_NOT_FOUND;
@@ -285,9 +271,6 @@ dberr_t CatalogManager::DropTable(table_id_t table_id) {
   return FlushCatalogMetaPage();
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::FlushCatalogMetaPage() const {
   auto page = buffer_pool_manager_->FetchPage(CATALOG_META_PAGE_ID);
   if (page == nullptr) {
@@ -299,9 +282,6 @@ dberr_t CatalogManager::FlushCatalogMetaPage() const {
   return DB_SUCCESS;
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::LoadTable(const table_id_t table_id, const page_id_t page_id) {
   auto page = buffer_pool_manager_->FetchPage(page_id);
   if (page == nullptr) {
@@ -319,9 +299,6 @@ dberr_t CatalogManager::LoadTable(const table_id_t table_id, const page_id_t pag
   return DB_SUCCESS;
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::LoadIndex(const index_id_t index_id, const page_id_t page_id) {
   auto page = buffer_pool_manager_->FetchPage(page_id);
   if (page == nullptr) {
@@ -342,9 +319,6 @@ dberr_t CatalogManager::LoadIndex(const index_id_t index_id, const page_id_t pag
   return DB_SUCCESS;
 }
 
-/**
- * TODO: Student Implement
- */
 dberr_t CatalogManager::GetTable(const table_id_t table_id, TableInfo *&table_info) {
   auto it = tables_.find(table_id);
   if (it == tables_.end()) {

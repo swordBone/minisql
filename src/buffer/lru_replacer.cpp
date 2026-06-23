@@ -4,9 +4,6 @@ LRUReplacer::LRUReplacer(size_t num_pages) : capacity_(num_pages) {}
 
 LRUReplacer::~LRUReplacer() = default;
 
-/**
- * TODO: Student Implement
- */
 bool LRUReplacer::Victim(frame_id_t *frame_id) {
   std::lock_guard<std::mutex> lock(latch_);
   if (lru_list_.empty()) {
@@ -18,9 +15,6 @@ bool LRUReplacer::Victim(frame_id_t *frame_id) {
   return true;
 }
 
-/**
- * TODO: Student Implement
- */
 void LRUReplacer::Pin(frame_id_t frame_id) {
   std::lock_guard<std::mutex> lock(latch_);
   auto it = lru_map_.find(frame_id);
@@ -31,9 +25,6 @@ void LRUReplacer::Pin(frame_id_t frame_id) {
   lru_map_.erase(it);
 }
 
-/**
- * TODO: Student Implement
- */
 void LRUReplacer::Unpin(frame_id_t frame_id) {
   std::lock_guard<std::mutex> lock(latch_);
   if (lru_map_.find(frame_id) != lru_map_.end() || lru_list_.size() >= capacity_) {
@@ -45,9 +36,6 @@ void LRUReplacer::Unpin(frame_id_t frame_id) {
   lru_map_[frame_id] = it;
 }
 
-/**
- * TODO: Student Implement
- */
 size_t LRUReplacer::Size() {
   std::lock_guard<std::mutex> lock(latch_);
   return lru_list_.size();

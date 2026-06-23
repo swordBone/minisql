@@ -20,9 +20,6 @@ IndexIterator::~IndexIterator() {
     buffer_pool_manager->UnpinPage(current_page_id, false);
 }
 
-/**
- * TODO: Student Implement
- */
 std::pair<GenericKey *, RowId> IndexIterator::operator*() {
   if (items_ != nullptr) {
     auto &item = items_->at(item_index);
@@ -31,9 +28,6 @@ std::pair<GenericKey *, RowId> IndexIterator::operator*() {
   return page->GetItem(item_index);
 }
 
-/**
- * TODO: Student Implement
- */
 IndexIterator &IndexIterator::operator++() {
   if (items_ != nullptr) {
     item_index++;
